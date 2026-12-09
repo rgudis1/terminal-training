@@ -1,6 +1,9 @@
 # Terminal Mastery - GUI Independence Training
 # Works on both RHEL and macOS
 
+> **Next step:** once you're comfortable here, follow the 12-week
+> [LLMs, Cloud & Hybrid Architecture roadmap](ai-cloud-hybrid-roadmap.md).
+
 ---
 
 ## PHASE 1: Foundation (Week 1-2)
