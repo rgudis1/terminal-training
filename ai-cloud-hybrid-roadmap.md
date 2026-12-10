@@ -218,6 +218,86 @@ more, are slower and are harder to test.
 
 ✅ **Checkpoint:** your docs are searchable from an AI client through your own MCP server.
 
+### 2.3 Optional Lab: Mini-Shunt - Local Delegation (Week 4-5)
+Idea from Spotify's "Shunt" plugin: send big, simple reading/writing jobs to a cheap
+worker model so the main agent's context stays small. Here the worker is your **local
+Ollama model**, so files never leave your machine (same pattern as Phase 5 hybrid).
+
+**The key question this lab answers:** *when does delegating to a small model actually help,
+and when does it lose important details?* The eval matters more than the scripts.
+
+```
+Claude / you ──> bulk-read "which methods write to the DB?" a.py b.py
+                    │  script reads files (contents never enter Claude's context)
+                    │  wraps each in <file path="..."> ... </file>
+                    ▼
+                 Ollama (llama3.2:3b, temperature 0.2, num_ctx 8192)
+                    │
+                    ▼
+                 short structured answer ──> back to Claude / you
+```
+
+**Build 1 - `bulk-read` (Week 4):**
+```python
+# tools/bulk_read.py  usage: uv run tools/bulk_read.py "question" file1 file2 ...
+import sys, pathlib, ollama
+
+question, paths = sys.argv[1], sys.argv[2:]
+files = "\n".join(
+    f'<file path="{p}">\n{pathlib.Path(p).read_text()}\n</file>' for p in paths
+)
+resp = ollama.chat(
+    model="llama3.2:3b",
+    options={"temperature": 0.2, "num_ctx": 8192},   # default 4096 is too small for big files
+    messages=[
+        {"role": "system", "content":
+            "Answer ONLY the question. Be concise. List relevant names (functions, classes, "
+            "config keys) and the file they are in. Say 'not found' if the files don't answer it. "
+            "Do not give line numbers."},
+        {"role": "user", "content": f"{files}\n\nQuestion: {question}"},
+    ],
+)
+print(resp.message.content)
+```
+
+**Build 2 - `code-write` (Week 4):** spec + reference file in, code out, written straight to disk.
+```bash
+uv run tools/code_write.py --spec "pytest tests for chunk_text(): empty input, overlap, max size" \
+    --reference tests/test_embed.py --out tests/test_chunk.py
+# Strip ``` fences from the reply. Then ALWAYS: uv run pytest tests/test_chunk.py
+```
+
+**Measure it - the eval (Week 4):**
+Pick 10 questions over files in `askdocs` (and a bigger open-source repo you clone).
+For each, compare *Claude reads the files* vs *Claude uses bulk-read*:
+
+| Metric                       | How                                                     |
+|------------------------------|---------------------------------------------------------|
+| Tokens into main context     | Size of file contents vs size of bulk-read answer      |
+| Correct? (did it miss things)| You check against the source; score right / partial / wrong |
+| Latency                      | `time uv run tools/bulk_read.py ...`                    |
+| Generated tests pass + test the right behavior | `pytest` + read the asserts             |
+
+Expected result: good for *"where is X / what calls Y"*, poor for *"is this correct /
+thread-safe / why does it fail"*. Write down where your line is.
+
+**Wire it up (Week 5):**
+1. Expose `bulk_read` and `code_write` as tools on your MCP server from 2.2.
+2. Add a Claude Code **skill** that explains when to use them.
+3. Optional **PreToolUse hook**, in the project's `.claude/settings.json` only (so it never
+   affects other repos). Start in **log mode**: record full reads of files over 350 lines
+   to a file and allow them. Switch to **block mode** (exit code 2 + a message pointing to
+   `bulk_read`) only if the eval says it's worth it. Reads with offset/limit always pass.
+
+**Rules from the original design (keep them):**
+- Summaries are for *finding* code. Before editing, read the real code (targeted read).
+- Don't delegate debugging, architecture decisions or security-sensitive code.
+- Don't trust worker line numbers.
+- Small files: skip delegation, the extra round trip costs more than it saves.
+
+✅ **Checkpoint:** an eval table showing where Mini-Shunt helps and where it fails,
+plus a decision: keep the hook in log mode, block mode, or remove it.
+
 ---
 
 ## PHASE 3: Cloud Foundations (Week 6-8)
